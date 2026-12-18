@@ -1,0 +1,45 @@
+name: Sync reports to China
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '11,41 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robonix-ci-reports-cn
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Synchronize changed report archive
+        env:
+          DEPLOY_KEY: ${{ secrets.REPORTS_CN_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.REPORTS_CN_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/reports_cn"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/reports_cn"' EXIT
+          ssh_args=(-T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -i "$HOME/.ssh/reports_cn")
+          revision=$(git rev-parse HEAD)
+          current=$(ssh "${ssh_args[@]}" reports-deploy@59.110.140.91 status)
+          if [ "$revision" = "$current" ]; then
+            echo 'Reports already current.'
+          else
+            printf '%s\n' "$revision" > source-revision.txt
+            tar --exclude=./.git --exclude=./.github -czf - . | ssh "${ssh_args[@]}" reports-deploy@59.110.140.91
+          fi
+      - name: Verify report entry point
+        run: curl --fail --silent --show-error --retry 3 --max-time 30 https://ci-reports.robonix.cn/reports/ -o /dev/null
